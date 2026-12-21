@@ -24,6 +24,8 @@ import { toViewTransitionKey } from "@/lib/viewTransition";
 import { TransitionLink } from "@/components/TransitionLink";
 
 const DESKTOP_MAX = 12;
+/** Mobile homepage: 2-column grid (vertical page scroll), not horizontal strip. */
+const MOBILE_GRID_MAX = 6;
 const SECTION_SUBTITLE = "See open tasks and apply.";
 /** Duplicating the strip for seamless loop only when enough unique cards — otherwise twins show on screen. */
 const MARQUEE_LOOP_MIN_UNIQUE = 3;
@@ -33,6 +35,94 @@ const DESKTOP_RECENT_AUTO_SCROLL_PX_PER_SEC = 42;
 
 function formatBudget(n: number) {
   return `₹${Math.round(n).toLocaleString("en-IN")}`;
+}
+
+function prefetchRecentTaskNav(t: HomeTaskCard) {
+  try {
+    storeTaskForNav({
+      id: t.id,
+      title: t.title,
+      description: t.description,
+      budget: t.budget,
+      location: t.location || undefined,
+      category: t.category_name,
+      posted_by: t.posted_by,
+      posted_by_id: t.posted_by_id,
+      posted_by_profile_image: t.posted_by_profile_image,
+      images: t.imageUrl ? [{ url: t.imageUrl, alt: t.title }] : [],
+    });
+  } catch {
+    /* ignore */
+  }
+  try {
+    prefetchBidsForTask(t.id);
+  } catch {
+    /* ignore */
+  }
+  prefetchJobWithBidsForTask(t.id);
+}
+
+/** Compact card for mobile 2-column grid (scrolls with the page). */
+function GridRecentTaskCard({
+  task,
+  href,
+  onPrefetch,
+}: {
+  task: HomeTaskCard;
+  href: string;
+  onPrefetch?: () => void;
+}) {
+  const archivo = { fontFamily: "var(--font-archivo), var(--font-geist-sans), system-ui, sans-serif" } as const;
+  const budget = formatBudget(task.budget);
+
+  return (
+    <TransitionLink
+      href={href}
+      className="group block min-w-0 w-full"
+      onMouseEnter={onPrefetch}
+      onTouchStart={onPrefetch}
+    >
+      <motion.article
+        className={cn(
+          "flex h-full min-h-[8.75rem] flex-col overflow-hidden rounded-xl bg-white",
+          "shadow-[0_10px_32px_-24px_rgba(15,23,42,0.35)] ring-1 ring-slate-200/90",
+          "transition-all duration-300 ease-out active:scale-[0.98]",
+        )}
+        whileTap={{ scale: 0.985 }}
+        transition={{ type: "spring", stiffness: 360, damping: 28, mass: 0.55 }}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-1 border-b border-white/10 bg-gradient-to-r from-slate-900 via-slate-800 to-blue-950 px-2 py-1.5">
+          <span className="text-[7px] font-semibold uppercase tracking-[0.16em] text-blue-100/90" style={archivo}>
+            Budget
+          </span>
+          <span className="text-[11px] font-bold tabular-nums text-white" style={archivo}>
+            {budget}
+          </span>
+        </div>
+        <div className="flex flex-1 flex-col gap-0.5 px-2 pb-2 pt-1.5">
+          <p
+            className="truncate text-[7px] font-semibold uppercase tracking-[0.12em] text-blue-800/85"
+            style={archivo}
+            title={task.category_name}
+          >
+            {task.category_name}
+          </p>
+          <h3
+            className="line-clamp-2 min-w-0 text-[0.72rem] font-bold leading-snug text-slate-900"
+            style={archivo}
+          >
+            {task.title}
+          </h3>
+          {task.location ? (
+            <p className="mt-auto flex min-w-0 items-center gap-0.5 truncate pt-0.5 text-[9px] font-medium text-slate-500">
+              <MapPin className="h-2.5 w-2.5 shrink-0 text-blue-600/55" />
+              <span className="truncate">{task.location}</span>
+            </p>
+          ) : null}
+        </div>
+      </motion.article>
+    </TransitionLink>
+  );
 }
 
 /** Text-only: same shell as listings, budget in a compact header strip (no task images). */
@@ -335,11 +425,11 @@ export function RecentAvailableTasks({ variant }: { variant: "mobile" | "desktop
           transition={{ duration: 0.22, ease: "easeOut" }}
         >
           <div className="mb-3 h-5 w-48 animate-pulse rounded bg-gray-200" />
-          <div className="flex gap-3">
-            {[1, 2, 3].map((i) => (
+          <div className="grid grid-cols-2 gap-2.5">
+            {[1, 2, 3, 4].map((i) => (
               <div
                 key={i}
-                className="h-[11.5rem] w-[15.5rem] shrink-0 animate-pulse rounded-2xl bg-slate-100/90 ring-1 ring-slate-200/80"
+                className="h-[8.75rem] animate-pulse rounded-xl bg-slate-100/90 ring-1 ring-slate-200/80"
               />
             ))}
           </div>
