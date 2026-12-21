@@ -19,6 +19,7 @@ import {
 } from "@/lib/feePreview";
 import { getRazorpayCheckoutBranding } from "@/lib/razorpayBranding";
 import { openExternalCheckout, paymentLinkRedirectFields, shouldUsePaymentLinkFlow, isCapacitorNative } from "@/lib/paymentNavigation";
+import { completeDemoTaskPayment } from "@/lib/demoTaskPayment";
 
 // Mock task data (replace with actual task data, e.g., via API or props)
 const mockTask: Task = {
@@ -281,20 +282,11 @@ export default function PaymentPage() {
 
     if (isDemoPaymentEnabled(posterFees)) {
       try {
-        const demoResp = await axiosInstance.post("/demo/complete-task-payment/", {
-          postId: taskId,
-          tasker_id: taskerId,
-          taskmanager_id: taskPosterId,
-          bid_amount: orderPayload.bid_amount,
-          gst_amount: orderPayload.gst_amount,
-          commission_amount: orderPayload.commission_amount,
-          payable_amount: orderPayload.payable_amount,
-        });
-        const paymentStatus = demoResp.data?.data?.payment_status;
-        if (demoResp.data?.status_code === 200 && (paymentStatus === "captured" || paymentStatus == null)) {
+        const demo = await completeDemoTaskPayment(taskPosterId, taskId, taskerId);
+        if (demo.ok) {
           onPaymentCaptured();
         } else {
-          throw new Error(demoResp.data?.message || "Demo payment failed");
+          throw new Error(demo.message || "Demo payment failed");
         }
       } catch (err: unknown) {
         const e = err as { message?: string; response?: { data?: { message?: string } } };
@@ -355,6 +347,17 @@ export default function PaymentPage() {
       const orderResponse = await axiosInstance.post("/create-order/", orderPayload);
       const orderResult = orderResponse.data;
       const orderDetails = orderResult?.data;
+
+      if (orderResult?.status_code === 200 && orderDetails?.demo_payment) {
+        const demo = await completeDemoTaskPayment(taskPosterId, taskId, taskerId);
+        if (demo.ok) {
+          onPaymentCaptured();
+        } else {
+          throw new Error(demo.message || "Demo payment failed");
+        }
+        setIsSubmitting(false);
+        return;
+      }
 
       if (
         orderResult?.status_code !== 200 ||

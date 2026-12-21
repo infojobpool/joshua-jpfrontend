@@ -307,8 +307,10 @@ import {
   fetchFeePreview,
   formatInr,
   posterPayableAmount,
+  isDemoPaymentEnabled,
   type PosterFeeData,
 } from "@/lib/feePreview";
+import { completeDemoTaskPayment } from "@/lib/demoTaskPayment";
 import { PosterFeeBreakdown } from "@/components/fee/PosterFeeBreakdown";
 import { getRazorpayCheckoutBranding } from "@/lib/razorpayBranding";
 import { jobIdVariants } from "../lib/jobIdVariants";
@@ -732,6 +734,22 @@ export function OffersSection({
               setPaymentLinkLoading(false);
               return;
             }
+            if (isDemoPaymentEnabled(posterFees)) {
+              const demo = await completeDemoTaskPayment(
+                task.poster.id,
+                task.id,
+                offer.tasker.id,
+              );
+              if (demo.ok) {
+                toast.success("Payment complete (demo)");
+                router.push(`/tasks/${task.id}`);
+              } else {
+                toast.error(demo.message || "Demo payment failed");
+              }
+              setPaymentLinkLoading(false);
+              return;
+            }
+
             const paymentDescription = buildPaymentDescriptionFromPosterPreview(task.title, posterFees);
             const checkoutBranding = getRazorpayCheckoutBranding();
             const paymentUrlRes = await axiosInstance.post("/create-payment-link/", {
