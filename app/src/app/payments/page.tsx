@@ -13,6 +13,7 @@ import axiosInstance from "../../lib/axiosInstance";
 import {
   buildPaymentDescriptionFromPosterPreview,
   fetchFeePreview,
+  isDemoPaymentEnabled,
   posterPayableAmount,
   type PosterFeeData,
 } from "@/lib/feePreview";
@@ -66,6 +67,7 @@ export default function PaymentPage() {
 
   // Check if Razorpay is loaded (script loads on this page only - not in root layout to avoid PWA opening to Razorpay)
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_DEMO_PAYMENT === "true") return;
     if (typeof window !== "undefined" && (window as any).Razorpay) {
       setRazorpayLoaded(true);
       return;
@@ -89,6 +91,7 @@ export default function PaymentPage() {
       clearTimeout(timeout);
     };
   }, []);
+
   const [paymentUrlForSafari, setPaymentUrlForSafari] = useState<string | null>(null);
   const [posterFees, setPosterFees] = useState<PosterFeeData | null>(null);
   const [posterFeesLoading, setPosterFeesLoading] = useState(false);
@@ -196,6 +199,46 @@ export default function PaymentPage() {
     };
   }, [bidAmount]);
 
+  useEffect(() => {
+    if (isDemoPaymentEnabled(posterFees)) {
+      setRazorpayLoaded(true);
+    }
+  }, [posterFees]);
+
+  const demoPayment = isDemoPaymentEnabled(posterFees);
+
+  const onPaymentCaptured = () => {
+    try {
+      const raw = sessionStorage.getItem("paymentData");
+      const data = raw ? JSON.parse(raw) : null;
+      const tId = taskerId || data?.taskerId;
+      const tmId = taskPosterId || data?.taskPosterId;
+      const taskIdForChat = taskId || data?.taskId;
+      if (tId && tmId) {
+        axiosInstance
+          .get("/create-or-get-chat/", { params: { sender: tmId, receiver: tId, job_id: taskIdForChat } })
+          .then((chatResp) => {
+            if (chatResp.data?.status_code === 200 && chatResp.data?.data?.chat_id) {
+              const chatId = chatResp.data.data.chat_id;
+              const stored = localStorage.getItem("userChats");
+              const chatIds: string[] = stored ? JSON.parse(stored) : [];
+              if (!chatIds.includes(chatId)) {
+                chatIds.push(chatId);
+                localStorage.setItem("userChats", JSON.stringify(chatIds));
+              }
+            }
+          })
+          .catch(() => {});
+      }
+    } catch (_) {}
+    localStorage.removeItem("pending_payment_order");
+    sessionStorage.removeItem("paymentData");
+    sessionStorage.removeItem("payment_page_visited");
+    setPaymentStatus("captured");
+    setShowPaymentModal(false);
+    toast.success("Payment successful!");
+  };
+
   const handlePayment = async () => {
     if (isSubmitting) return;
     if (!posterFees || posterFeesLoading) {
@@ -235,6 +278,34 @@ export default function PaymentPage() {
       checkout_image: checkoutBranding.image,
       ...paymentLinkRedirectFields(),
     };
+
+    if (isDemoPaymentEnabled(posterFees)) {
+      try {
+        const demoResp = await axiosInstance.post("/demo/complete-task-payment/", {
+          postId: taskId,
+          tasker_id: taskerId,
+          taskmanager_id: taskPosterId,
+          bid_amount: orderPayload.bid_amount,
+          gst_amount: orderPayload.gst_amount,
+          commission_amount: orderPayload.commission_amount,
+          payable_amount: orderPayload.payable_amount,
+        });
+        const paymentStatus = demoResp.data?.data?.payment_status;
+        if (demoResp.data?.status_code === 200 && (paymentStatus === "captured" || paymentStatus == null)) {
+          onPaymentCaptured();
+        } else {
+          throw new Error(demoResp.data?.message || "Demo payment failed");
+        }
+      } catch (err: unknown) {
+        const e = err as { message?: string; response?: { data?: { message?: string } } };
+        console.error("Demo payment error:", e?.message, e?.response?.data);
+        setErrorMessage(e?.response?.data?.message || e?.message || "Demo payment failed");
+        setShowPaymentFailed(true);
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
 
     // Android PWA / native: payment link in external browser. iOS uses embedded Razorpay below.
     const isStandalonePWA = shouldUsePaymentLinkFlow();
@@ -319,32 +390,7 @@ export default function PaymentPage() {
               payable_amount: orderDetails.payable_amount ?? orderPayload.payable_amount,
             });
             if (verifyResp.data?.status_code === 200 && verifyResp.data?.data?.payment_status === "captured") {
-              try {
-                const raw = sessionStorage.getItem("paymentData");
-                const data = raw ? JSON.parse(raw) : null;
-                const tId = taskerId || data?.taskerId;
-                const tmId = taskPosterId || data?.taskPosterId;
-                const taskIdForChat = orderDetails.postId || taskId || data?.taskId;
-                if (tId && tmId) {
-                  axiosInstance.get("/create-or-get-chat/", { params: { sender: tmId, receiver: tId, job_id: taskIdForChat } }).then((chatResp) => {
-                    if (chatResp.data?.status_code === 200 && chatResp.data?.data?.chat_id) {
-                      const chatId = chatResp.data.data.chat_id;
-                      const stored = localStorage.getItem("userChats");
-                      const chatIds: string[] = stored ? JSON.parse(stored) : [];
-                      if (!chatIds.includes(chatId)) {
-                        chatIds.push(chatId);
-                        localStorage.setItem("userChats", JSON.stringify(chatIds));
-                      }
-                    }
-                  }).catch(() => {});
-                }
-              } catch (_) {}
-              localStorage.removeItem("pending_payment_order");
-              sessionStorage.removeItem("paymentData");
-              sessionStorage.removeItem("payment_page_visited");
-              setPaymentStatus("captured");
-              setShowPaymentModal(false);
-              toast.success("Payment successful!");
+              onPaymentCaptured();
             } else {
               throw new Error(verifyResp.data?.message || "Verification failed");
             }
@@ -398,7 +444,8 @@ export default function PaymentPage() {
   // After accept: open Razorpay immediately (user already confirmed fees on task page)
   useEffect(() => {
     if (!autopayRequested) return;
-    if (!paymentData || !posterFees || posterFeesLoading || posterFeesError || !razorpayLoaded) return;
+    if (!paymentData || !posterFees || posterFeesLoading || posterFeesError) return;
+    if (!isDemoPaymentEnabled(posterFees) && !razorpayLoaded) return;
     if (isSubmitting || paymentStatus || hasTriedOnce) return;
     setShowPaymentModal(false);
     setHasTriedOnce(true);
@@ -428,21 +475,25 @@ export default function PaymentPage() {
       {autopayLoading && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background/95 gap-3">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          <p className="text-sm text-muted-foreground">Opening Razorpay…</p>
+          <p className="text-sm text-muted-foreground">
+            {demoPayment ? "Completing payment…" : "Opening Razorpay…"}
+          </p>
         </div>
       )}
-      <Script
-        src="https://checkout.razorpay.com/v1/checkout.js"
-        strategy="afterInteractive"
-        onLoad={() => {
-          setRazorpayLoaded(true);
-        }}
-        onError={() => {
-          console.error("Failed to load Razorpay script");
-          setErrorMessage("Failed to load payment gateway");
-          setShowPaymentFailed(true);
-        }}
-      />
+      {!demoPayment && (
+        <Script
+          src="https://checkout.razorpay.com/v1/checkout.js"
+          strategy="afterInteractive"
+          onLoad={() => {
+            setRazorpayLoaded(true);
+          }}
+          onError={() => {
+            console.error("Failed to load Razorpay script");
+            setErrorMessage("Failed to load payment gateway");
+            setShowPaymentFailed(true);
+          }}
+        />
+      )}
       <PaymentModal
         show={showPaymentModal}
         task={mockTask}
@@ -450,7 +501,7 @@ export default function PaymentPage() {
         handlePayment={handlePayment}
         closeModal={closeModal}
         isSubmitting={isSubmitting}
-        razorpayReady={razorpayLoaded}
+        razorpayReady={demoPayment || razorpayLoaded}
         externalFeePreview={{
           data: posterFees,
           loading: posterFeesLoading,

@@ -70,6 +70,8 @@ export type FeeConfig = {
   gst_rate?: number;
   fees_on_top?: boolean;
   promo_fees_waived?: boolean;
+  /** When true, checkout uses POST /demo/complete-task-payment/ instead of Razorpay. */
+  demo_payment?: boolean;
   version?: number;
 };
 
@@ -109,8 +111,22 @@ export function normalizeFeeConfig(raw: unknown): FeeConfig | null {
       bag.promo_fees_waived === true ||
       bag.promo_fees_waived === 1 ||
       bag.promo_fees_waived === "true",
+    demo_payment:
+      bag.demo_payment === true || bag.demo_payment === 1 || bag.demo_payment === "true",
     version: typeof bag.version === "number" ? bag.version : undefined,
   };
+}
+
+function truthyDemoFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === "true";
+}
+
+/** Demo/staging checkout — no Razorpay; server marks payment captured via /demo/complete-task-payment/. */
+export function isDemoPaymentEnabled(fees?: PosterFeeData | null): boolean {
+  if (process.env.NEXT_PUBLIC_DEMO_PAYMENT === "true") return true;
+  if (fees && truthyDemoFlag(fees.demo_payment)) return true;
+  const cfg = getFeeConfigSync();
+  return truthyDemoFlag(cfg?.demo_payment);
 }
 
 /** True when amounts were computed client-side from fee-config (not yet confirmed by API). */
